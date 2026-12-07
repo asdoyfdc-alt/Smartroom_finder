@@ -39,6 +39,11 @@ export async function getMe() {
   return res.json();
 }
 
+export function authHeaders() {
+  const session = JSON.parse(localStorage.getItem("user_session") || "null");
+  return session?.token ? { Authorization: `Bearer ${session.token}` } : {};
+}
+
 export async function getApproval(email) {
   const res = await fetch(`${API}/api/approval/${encodeURIComponent(email)}`);
   if (!res.ok) throw new Error("Failed to check approval status");
@@ -95,6 +100,16 @@ export async function sendMessage(payload) {
   return res.json();
 }
 
+export async function markRead(userId, partnerId, lastId) {
+  const res = await fetch(`${API}/api/messages/read/${userId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ partner_id: partnerId, last_id: lastId }),
+  });
+  if (!res.ok) throw new Error("Failed to mark read");
+  return res.json();
+}
+
 // ─── Flat Management ────────────────────────────────────────────────────────
 
 export async function getFlats(filters = {}) {
@@ -113,7 +128,7 @@ export async function getFlats(filters = {}) {
 export async function createFlat(payload) {
   const res = await fetch(`${API}/api/flats`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -126,7 +141,7 @@ export async function createFlat(payload) {
 export async function updateFlat(id, payload) {
   const res = await fetch(`${API}/api/flats/${id}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -137,7 +152,7 @@ export async function updateFlat(id, payload) {
 }
 
 export async function deleteFlat(id) {
-  const res = await fetch(`${API}/api/flats/${id}`, { method: "DELETE" });
+  const res = await fetch(`${API}/api/flats/${id}`, { method: "DELETE", headers: authHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Failed to delete flat");

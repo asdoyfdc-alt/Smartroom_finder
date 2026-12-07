@@ -6,10 +6,12 @@ import { getProfile, updateProfile, getMatches } from "../api";
 const OCCUPATIONS = ["Student", "Working Professional"];
 const FOODS = ["Vegetarian", "Non-Vegetarian", "Eggetarian"];
 const SLEEP = ["Early Sleeper", "Late Sleeper", "Flexible"];
+const GENDERS = ["Male", "Female", "Prefer not to say"];
 
 const FIELDS = [
   { key: "full_name", label: "Full Name", icon: "User" },
   { key: "age", label: "Age", type: "number", icon: "Calendar" },
+  { key: "gender", label: "Gender", select: true, options: GENDERS, icon: "Gender" },
   { key: "occupation", label: "Occupation", select: true, options: OCCUPATIONS, icon: "Briefcase" },
   { key: "budget", label: "Monthly Budget (₹)", type: "number", icon: "Wallet" },
   { key: "preferred_location", label: "Preferred Location", icon: "MapPin" },
@@ -94,11 +96,131 @@ const Icons = {
       <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
     </svg>
   ),
+  Gender: () => (
+    <svg className="icon-inline" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none" aria-hidden="true">
+      <path d="M12 15v-6m0 0l-3 3m3-3l3 3" />
+      <circle cx="12" cy="19" r="2" />
+      <path d="M8 21h8a4 4 0 0 0 4-4v-5" />
+    </svg>
+  ),
+  CheckCircle: () => (
+    <svg className="icon-inline" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="16 8 12 12 8 8" />
+    </svg>
+  ),
 };
 
 function getIcon(name) {
   const Icon = Icons[name];
   return Icon ? <Icon /> : null;
+}
+
+function ProfileCard({ user, onEdit }) {
+  const initials = user.full_name
+    .split(' ')
+    .map(n => n[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
+
+  return (
+    <div className="profile-card">
+      {/* Header */}
+      <div className="profile-header">
+        <div className="profile-avatar" aria-hidden="true">{initials}</div>
+        <div className="profile-header-content">
+          <h2 className="profile-name">{user.full_name}</h2>
+          <div className="profile-badges">
+            <span className="badge">{user.age}</span>
+            <span className="badge-separator" aria-hidden="true">●</span>
+            <span className="badge">{user.gender}</span>
+            <span className="badge-separator" aria-hidden="true">●</span>
+            <span className="badge">{user.occupation}</span>
+          </div>
+          <div className="profile-status">
+            <Icons.CheckCircle />
+            <span>Profile Complete</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Sections Grid */}
+      <div className="profile-grid">
+        {/* Personal Details */}
+        <section className="profile-section">
+          <h3 className="section-label">Personal Details</h3>
+          <dl className="profile-rows">
+            <div className="profile-row">
+              <dt><Icons.Calendar /></dt>
+              <dd><span className="row-label">Age</span><span className="row-value">{user.age}</span></dd>
+            </div>
+            <div className="profile-row">
+              <dt><Icons.Gender /></dt>
+              <dd><span className="row-label">Gender</span><span className="row-value">{user.gender}</span></dd>
+            </div>
+            <div className="profile-row">
+              <dt><Icons.Briefcase /></dt>
+              <dd><span className="row-label">Occupation</span><span className="row-value">{user.occupation}</span></dd>
+            </div>
+          </dl>
+        </section>
+
+        {/* Accommodation Preferences */}
+        <section className="profile-section profile-section--highlight">
+          <h3 className="section-label">Accommodation</h3>
+          <dl className="profile-rows">
+            <div className="profile-row profile-row--highlight">
+              <dt><Icons.Wallet /></dt>
+              <dd>
+                <span className="row-label">Monthly Budget</span>
+                <span className="row-value profile-budget">₹{user.budget.toLocaleString('en-IN')}</span>
+              </dd>
+            </div>
+            <div className="profile-row">
+              <dt><Icons.MapPin /></dt>
+              <dd>
+                <span className="row-label">Preferred Location</span>
+                <span className="row-value">{user.preferred_location}</span>
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+
+      {/* Lifestyle Preferences */}
+      <div className="profile-lifestyle">
+        <h3 className="section-label">Lifestyle</h3>
+        <div className="lifestyle-grid">
+          <div className="lifestyle-item">
+            <Icons.Utensils />
+            <div>
+              <span className="row-label">Food</span>
+              <span className="row-value">{user.food_preference}</span>
+            </div>
+          </div>
+          <div className="lifestyle-item">
+            <Icons.Moon />
+            <div>
+              <span className="row-label">Sleep</span>
+              <span className="row-value">{user.sleeping_habits}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Footer */}
+      <div className="profile-footer">
+        <button className="btn-secondary" onClick={onEdit} style={{ width: 'auto' }}>
+          <Icons.Edit /> Edit Profile
+        </button>
+        <div className="footer-status">
+          <Icons.CheckCircle />
+          <span>Verified</span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function Profile() {
@@ -136,35 +258,24 @@ export default function Profile() {
 
   return (
     <div className="container">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <a href="/" className="back-link"><Icons.X /> Back</a>
-        <button className="btn-secondary" style={{ width: "auto" }} onClick={() => navigate(`/messages/${id}`)}>
-          <Icons.Message /> Inbox
-        </button>
+      <div className="page-header">
+        <h1>Your Profile</h1>
+        <div style={{ display: "flex", gap: "var(--space-2)" }}>
+          <button className="btn-secondary" style={{ width: "auto" }} onClick={() => navigate(`/messages/${id}`)}>
+            <Icons.Message /> Inbox
+          </button>
+          <button className="btn-secondary" style={{ width: "auto" }} onClick={() => { localStorage.removeItem("user_session"); navigate("/", { replace: true }); }}>
+            <Icons.X /> Logout
+          </button>
+        </div>
       </div>
-      <h1>Your Profile</h1>
 
       {msg && <div className="success">{msg}</div>}
       {error && <div className="error">{error}</div>}
 
       {!editing && (
         <>
-          <div className="card">
-            {FIELDS.map(({ key, label, icon }) => (
-              <div key={key} className="field" style={{ display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: "8px 0" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  {getIcon(icon)}
-                  <span className="label" style={{ fontSize: 15, fontWeight: 500, color: "var(--sys-secondary-label)" }}>{label}</span>
-                </div>
-                <span style={{ fontSize: 17, fontWeight: 500, color: "var(--sys-label)", textAlign: "right" }}>
-                  {user[key]}
-                </span>
-              </div>
-            ))}
-            <button onClick={startEdit} className="btn-secondary" style={{ width: "100%", marginTop: 8 }}>
-              <Icons.Edit /> Edit Profile
-            </button>
-          </div>
+          <ProfileCard user={user} onEdit={startEdit} />
 
           <div className="card" style={{ marginTop: "var(--space-4)" }}>
             <button
@@ -173,6 +284,13 @@ export default function Profile() {
               style={{ width: "100%" }}
             >
               <Icons.Search /> Search for Flats
+            </button>
+            <button
+              onClick={() => navigate("/flats")}
+              className="btn-secondary"
+              style={{ width: "100%", marginTop: "var(--space-2)" }}
+            >
+              My Listings
             </button>
           </div>
         </>
@@ -248,10 +366,4 @@ export default function Profile() {
       )}
     </div>
   );
-}
-
-function matchPctClass(pct) {
-  if (pct >= 80) return "pct-high";
-  if (pct >= 60) return "pct-mid";
-  return "pct-low";
 }

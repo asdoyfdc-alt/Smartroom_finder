@@ -49,6 +49,7 @@ def init_db():
             furnishing TEXT NOT NULL CHECK(furnishing IN ('Furnished', 'Semi-furnished', 'Unfurnished')),
             description TEXT NOT NULL DEFAULT '',
             availability TEXT NOT NULL DEFAULT 'Available' CHECK(availability IN ('Available', 'Occupied', 'Reserved')),
+            owner_id INTEGER,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
@@ -62,16 +63,28 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS read_markers (
+            user_id INTEGER NOT NULL,
+            partner_id INTEGER NOT NULL,
+            last_read_id INTEGER,
+            PRIMARY KEY (user_id, partner_id)
+        )
+    """)
     # Auth columns — idempotent migration; SQLite can't ALTER ADD UNIQUE, so
     # uniqueness is a partial index (NULLs allowed for pre-auth/legacy users)
     cols = {r[1] for r in c.execute("PRAGMA table_info(users)")}
     for col, decl in (("email", "TEXT"), ("password_hash", "TEXT"),
-                      ("auth_token", "TEXT"), ("is_approved", "INTEGER NOT NULL DEFAULT 0")):
+                      ("auth_token", "TEXT"), ("is_approved", "INTEGER NOT NULL DEFAULT 0"),
+                      ("gender", "TEXT NOT NULL DEFAULT 'Prefer not to say'")):
         if col not in cols:
             c.execute(f"ALTER TABLE users ADD COLUMN {col} {decl}")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email IS NOT NULL")
     # grandfather pre-auth users (no email) as approved so demo data keeps showing in matches
     c.execute("UPDATE users SET is_approved = 1 WHERE email IS NULL AND is_approved = 0")
+    flat_cols = {r[1] for r in c.execute("PRAGMA table_info(flats)")}
+    if "owner_id" not in flat_cols:
+        c.execute("ALTER TABLE flats ADD COLUMN owner_id INTEGER")
     conn.commit()
     conn.close()
 
@@ -81,6 +94,7 @@ init_db()
 VALID_OCCUPATION = {"Student", "Working Professional"}
 VALID_FOOD = {"Vegetarian", "Non-Vegetarian", "Eggetarian"}
 VALID_SLEEP = {"Early Sleeper", "Late Sleeper", "Flexible"}
+VALID_GENDER = {"Male", "Female", "Prefer not to say"}
 VALID_FURNISHING = {"Furnished", "Semi-furnished", "Unfurnished"}
 VALID_AVAILABILITY = {"Available", "Occupied", "Reserved"}
 
@@ -126,6 +140,7 @@ class UpdateRequest(BaseModel):
     preferred_location: Optional[str] = None
     food_preference: Optional[str] = None
     sleeping_habits: Optional[str] = None
+    gender: Optional[str] = None
 
 
 # ─── User routes ────────────────────────────────────────────────────────────
@@ -227,11 +242,12 @@ def get_profile(user_id: int):
 @app.put("/api/users/{user_id}", response_model=dict)
 def update_profile(user_id: int, updates: UpdateRequest):
     allowed = ["full_name", "age", "occupation", "budget",
-               "preferred_location", "food_preference", "sleeping_habits"]
+               "preferred_location", "food_preference", "sleeping_habits", "gender"]
     valid_sets = {
         "occupation": VALID_OCCUPATION,
         "food_preference": VALID_FOOD,
         "sleeping_habits": VALID_SLEEP,
+        "gender": VALID_GENDER,
     }
 
     set_clause = []
@@ -368,10 +384,22 @@ def message_inbox(user_id: int):
         "SELECT * FROM messages WHERE sender_id = ? OR recipient_id = ? ORDER BY id",
         (user_id, user_id),
     ).fetchall()
+    # unread threshold per partner, and how far each partner has read my messages
+    my_markers = {
+        r["partner_id"]: r["last_read_id"]
+        for r in conn.execute(
+            "SELECT partner_id, last_read_id FROM read_markers WHERE user_id = ?", (user_id,))
+    }
+    partner_markers = {
+        r["user_id"]: r["last_read_id"]
+        for r in conn.execute(
+            "SELECT user_id, last_read_id FROM read_markers WHERE partner_id = ?", (user_id,))
+    }
     conn.close()
 
     # One row per partner, last message wins (rows are in id order)
     convos = {}
+    unread = {}
     for r in rows:
         partner = r["recipient_id"] if r["sender_id"] == user_id else r["sender_id"]
         convos[partner] = {
@@ -379,7 +407,13 @@ def message_inbox(user_id: int):
             "last_content": r["content"],
             "last_at": r["created_at"],
             "last_id": r["id"],
+            "last_from_me": r["sender_id"] == user_id,
         }
+        if r["sender_id"] == partner and r["id"] > my_markers.get(partner, 0):
+            unread[partner] = unread.get(partner, 0) + 1
+    for p, c in convos.items():
+        c["unread"] = unread.get(p, 0)
+        c["partner_read_up_to"] = partner_markers.get(p, 0)
     if convos:
         conn = sqlite3.connect(DB_PATH)
         conn.row_factory = sqlite3.Row
@@ -410,6 +444,28 @@ def message_thread(a: int, b: int):
     ).fetchall()
     conn.close()
     return {"messages": [dict(r) for r in rows]}
+
+
+class ReadRequest(BaseModel):
+    partner_id: int
+    last_id: int = Field(..., ge=1)
+
+
+@app.put("/api/messages/read/{user_id}")
+def mark_read(user_id: int, r: ReadRequest):
+    if _users_missing([user_id, r.partner_id]):
+        raise HTTPException(404, "User not found")
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        conn.execute(
+            "INSERT INTO read_markers (user_id, partner_id, last_read_id) VALUES (?, ?, ?)"
+            " ON CONFLICT(user_id, partner_id) DO UPDATE SET last_read_id = excluded.last_read_id",
+            (user_id, r.partner_id, r.last_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"message": "Marked read"}
 
 
 # Matching — weighted partial scores, logic lives in matching.py
@@ -508,14 +564,15 @@ def list_flats(
         clauses.append("availability = ?")
         params.append(availability.strip())
     where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-    c.execute(f"SELECT * FROM flats {where} ORDER BY rent ASC", params)
+    c.execute(f"""SELECT f.*, o.full_name AS owner_name, o.occupation AS owner_occupation
+        FROM flats f LEFT JOIN users o ON o.id = f.owner_id {where} ORDER BY f.rent ASC""", params)
     rows = [dict(r) for r in c.fetchall()]
     conn.close()
     return {"flats": rows}
 
 
 @app.post("/api/flats", response_model=dict)
-def create_flat(flat: FlatCreateRequest):
+def create_flat(flat: FlatCreateRequest, row = Depends(_user_from_token)):
     if flat.furnishing not in VALID_FURNISHING:
         raise HTTPException(400, "Invalid furnishing status")
     if flat.availability not in VALID_AVAILABILITY:
@@ -524,10 +581,10 @@ def create_flat(flat: FlatCreateRequest):
     c = conn.cursor()
     try:
         c.execute("""
-            INSERT INTO flats (location, rent, bedrooms, furnishing, description, availability)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO flats (location, rent, bedrooms, furnishing, description, availability, owner_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (flat.location, flat.rent, flat.bedrooms, flat.furnishing,
-              flat.description, flat.availability))
+              flat.description, flat.availability, row["id"]))
         flat_id = c.lastrowid
         conn.commit()
     finally:
@@ -540,7 +597,8 @@ def get_flat(flat_id: int):
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
-    c.execute("SELECT * FROM flats WHERE id = ?", (flat_id,))
+    c.execute("""SELECT f.*, o.full_name AS owner_name, o.occupation AS owner_occupation
+        FROM flats f LEFT JOIN users o ON o.id = f.owner_id WHERE f.id = ?""", (flat_id,))
     row = c.fetchone()
     conn.close()
     if not row:
@@ -548,8 +606,20 @@ def get_flat(flat_id: int):
     return dict(row)
 
 
+def _check_flat_owner(flat_id: int, row):
+    conn = sqlite3.connect(DB_PATH)
+    owner = conn.execute("SELECT owner_id FROM flats WHERE id = ?", (flat_id,)).fetchone()
+    conn.close()
+    if not owner:
+        raise HTTPException(404, "Flat not found")
+    # owner_id NULL = pre-auth legacy listing; keep it editable by any approved user
+    if owner[0] is not None and owner[0] != row["id"]:
+        raise HTTPException(403, "Not your listing")
+
+
 @app.put("/api/flats/{flat_id}", response_model=dict)
-def update_flat(flat_id: int, updates: FlatUpdateRequest):
+def update_flat(flat_id: int, updates: FlatUpdateRequest, row = Depends(_user_from_token)):
+    _check_flat_owner(flat_id, row)
     flat_dict = updates.model_dump(exclude_unset=True)
     if flat_dict.get("furnishing") and flat_dict["furnishing"] not in VALID_FURNISHING:
         raise HTTPException(400, "Invalid furnishing status")
@@ -582,7 +652,8 @@ def update_flat(flat_id: int, updates: FlatUpdateRequest):
 
 
 @app.delete("/api/flats/{flat_id}")
-def delete_flat(flat_id: int):
+def delete_flat(flat_id: int, row = Depends(_user_from_token)):
+    _check_flat_owner(flat_id, row)
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     try:

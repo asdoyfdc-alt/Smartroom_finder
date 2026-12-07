@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { getFlats } from "../api";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { getFlats, getMe } from "../api";
 
 const Icons = {
   Location: () => (
@@ -46,7 +46,27 @@ const Icons = {
       <line x1="6" y1="6" x2="18" y2="18" />
     </svg>
   ),
+  Message: () => (
+    <svg className="icon-inline" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none" aria-hidden="true">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  ),
+  User: () => (
+    <svg className="icon-inline" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none" aria-hidden="true">
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" />
+    </svg>
+  ),
 };
+
+function Avatar({ name }) {
+  const initials = (name || "?")
+    .split(" ")
+    .map((n) => n[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2);
+  return <span className="chat-avatar" aria-hidden="true">{initials}</span>;
+}
 
 export default function SearchFlats() {
   const navigate = useNavigate();
@@ -54,6 +74,9 @@ export default function SearchFlats() {
   const [flats, setFlats] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [me, setMe] = useState(null);
+
+  useEffect(() => { getMe().then(setMe).catch(() => {}); }, []);
 
   const initialLocation = searchParams.get("location") || "";
   const initialMaxRent = searchParams.get("max_rent") || "";
@@ -209,6 +232,24 @@ export default function SearchFlats() {
                   </span>
                 </div>
                 {flat.description && <div className="flat-desc">{flat.description}</div>}
+                {flat.owner_id && (
+                  <div className="flat-owner">
+                    <Avatar name={flat.owner_name} />
+                    <div className="flat-owner-text">
+                      <span className="flat-owner-name">{flat.owner_name}</span>
+                      {flat.owner_occupation && <span className="flat-owner-occ">{flat.owner_occupation}</span>}
+                    </div>
+                    <Link className="icon-btn" to={`/profile/${flat.owner_id}`} title="View owner"><Icons.User /></Link>
+                  </div>
+                )}
+                <div className="flat-actions">
+                  {flat.owner_id && flat.owner_id !== me?.id && (
+                    <button className="btn-secondary" onClick={() => navigate(`/messages/${me?.id}?with=${flat.owner_id}`)} disabled={!me}>
+                      <Icons.Message /> Connect
+                    </button>
+                  )}
+                  {flat.owner_id === me?.id && <span className="flat-mine">Your listing</span>}
+                </div>
               </div>
             ))}
           </div>
